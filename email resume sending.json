@@ -1,0 +1,616 @@
+{
+  "name": "email resume sending",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ecf033de-9247-4b5e-931d-ff2e6d30ee31",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1616,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {}
+      },
+      "id": "3638255a-f6cf-4935-a2e7-92aba2766b5c",
+      "name": "Extract Excel Data",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -976,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clean and map job application data coming from Extract Excel Data\nreturn items\n  .map((item) => {\n    const row = item.json || {};\n\n    // try multiple possible spreadsheet column names\n    const companyName = (row['Company Name'] || row['Company'] || row['__EMPTY'] || '').toString().trim();\n    const email = (row['Gmail ID'] || row['Email'] || row['__EMPTY_1'] || row['__EMPTY_2'] || '').toString().trim().toLowerCase();\n    const jobTitle = (row['Job Title'] || row['Position'] || row['__EMPTY_2'] || '').toString().trim();\n    const jobDescription = (row['Job Description'] || row['Description'] || row['__EMPTY_3'] || '').toString().trim();\n\n    // skip rows that look like header or have no useful data\n    if (!companyName || companyName.toLowerCase().includes('company name')) return null;\n    if (!email) return null;\n\n    return {\n      json: {\n        company_name: companyName,\n        email: email,\n        job_title: jobTitle || 'Open Position',\n        job_description: jobDescription || 'No description provided',\n        __rowNum: item.json.__rowNum || item.json.rowIndex || null\n      }\n    };\n  })\n  .filter(Boolean);\n"
+      },
+      "id": "699249de-92b4-4445-ace6-89f7c9216419",
+      "name": "Clean Job Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.email }}",
+              "rightValue": "@",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              },
+              "id": "3c78959a-165e-4ab9-9e45-a17b975978f4"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "afb75f81-5714-42f1-9e84-b659d2e602fa",
+      "name": "Validate Data",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        176
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "93602953-424e-4494-87c9-51ed51351498",
+      "name": "Merge Job Data with Resume",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -224,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f6b2d9ac-f667-4ac9-b4df-4f20abd07c2e",
+      "name": "Process Each Application",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -16,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "options": {}
+      },
+      "id": "3a276d98-f164-4b17-8f19-5f295abd91e5",
+      "name": "Extract Resume Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -448,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Combine input data: job (from first input) and resume text (from the resume extractor input).\n// This node expects two input streams merged into one item: the job data and the resume extractor output.\n// We'll look up resume text from a known node if available as a fallback.\n\nconst jobItem = $input.item.json || {};\n// try to read resume text from the incoming item (some merge setups will put it here)\nlet resumeText = $input.item.binary && $input.item.binary.data ? undefined : undefined;\n\n// fallback: try reading from a named node (safer)\ntry {\n  const resumeNode = $node[\"Extract Resume Text\"];\n  if (resumeNode && resumeNode.json && resumeNode.json.text) {\n    resumeText = resumeNode.json.text;\n  }\n} catch (err) {\n  // ignore\n}\n\n// final fallback: try second input if present\nif ((!resumeText || resumeText === '') && $input.length > 1) {\n  const alt = $input[1] && $input[1][0] && $input[1][0].json;\n  if (alt && alt.text) resumeText = alt.text;\n}\n\nreturn {\n  json: {\n    company_name: jobItem.company_name,\n    email: jobItem.email,\n    job_title: jobItem.job_title,\n    job_description: jobItem.job_description,\n    row_index: jobItem.__rowNum || jobItem.row_index || null,\n    resume_text: resumeText || \"\"\n  }\n};\n"
+      },
+      "id": "1350e538-55cc-4faf-b846-866622e21e38",
+      "name": "Combine Resume with Job Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are given a base resume and a job description.\n\n**BASE RESUME:**\n{{ $json.resume_text }}\n\n**JOB DETAILS:**\nCompany: {{ $json.company_name }}\nPosition: {{ $json.job_title }}\nDescription: {{ $json.job_description }}\n\n**YOUR TASK:**\nAnalyze the job requirements and customize the resume accordingly.\n\n**GENERATE ONLY:**\n1. A professional summary (4-6 lines) that highlights relevant experience for this specific role\n2. An optimized skills list that matches the job requirements (include both technical and soft skills)\n3. 3-5 tailored bullet points showcasing relevant achievements and experience\n\n**CRITICAL RULES:**\n- Focus on quantifiable achievements\n- Use action verbs (Led, Developed, Optimized, Implemented, etc.)\n- Match keywords from the job description\n- Keep professional and concise\n\n**OUTPUT FORMAT (JSON ONLY - NO MARKDOWN):**\n{\n  \"summary\": \"Complete professional summary text here\",\n  \"skills\": \"Skill1, Skill2, Skill3, Skill4, Skill5, etc.\",\n  \"experience_bullets\": [\n    \"First bullet point with quantifiable achievement\",\n    \"Second bullet point highlighting relevant experience\",\n    \"Third bullet point demonstrating impact\"\n  ]\n}\n\nReturn ONLY the JSON object above. No explanations. No markdown. Just JSON",
+        "options": {
+          "systemMessage": "You are an expert resume writer and ATS optimization specialist. You MUST respond with ONLY valid JSON - no markdown formatting, no code blocks, no explanations. Just pure JSON output."
+        }
+      },
+      "id": "2c11470f-861e-48b6-9451-2ce6add690f5",
+      "name": "Customize Resume with AI",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        592,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "maxOutputTokens": 2000,
+          "temperature": 0.3
+        }
+      },
+      "id": "dc1f1755-7a87-4308-a967-26ed7ddb53ad",
+      "name": "Gemini Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        880,
+        848
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iIPNHBRvH97QKTT2",
+          "name": "Google Gemini(PaLM) Api account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse structured resume customization JSON from AI output\n\nconst raw =\n  $input.item.json.output ||\n  $input.item.json.text ||\n  '';\n\nconst cleaned = raw.replace(/```json|```/g, '').trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  throw new Error('❌ Failed to parse AI resume JSON: ' + e.message);\n}\n\n// ✅ Get the original job data from earlier in the workflow\nconst jobData = $node[\"Combine Resume with Job Data\"].json;\n\nreturn {\n  json: {\n    // Pass through original job data\n    company_name: jobData.company_name,\n    email: jobData.email,\n    job_title: jobData.job_title,\n    row_index: jobData.row_index,\n    // Add AI-generated content\n    summary: parsed.summary,\n    skills: parsed.skills,\n    experience_bullets: parsed.experience_bullets\n  }\n};"
+      },
+      "id": "6c3ed109-a8f0-4026-a4c2-ac2dc1a16c7b",
+      "name": "Parse Resume Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.item.json || {};\nconst resumeText = item.customized_resume || item.resume_text || '';\n\n// 🛡️ SAFETY GUARD — prevent empty or truncated resumes\nif (!resumeText || resumeText.length < 400) {\n  throw new Error(\"❌ Resume text is empty or incomplete. Length: \" + resumeText.length);\n}\n\n// Ensure email exists\nif (!item.email) {\n  throw new Error(\"❌ Email is missing in input\");\n}\n\n// Create safe filename\nconst safeCompany = (item.company_name || 'Company')\n  .replace(/[^a-zA-Z0-9_-]/g, '_')\n  .slice(0, 60);\n\nconst safeTitle = (item.job_title || 'Position')\n  .replace(/[^a-zA-Z0-9_-]/g, '_')\n  .slice(0, 60);\n\nconst fileName = `Resume_${safeCompany}_${safeTitle}.txt`;\n\n// Convert to base64\nconst buffer = Buffer.from(resumeText, 'utf8');\nconst b64 = buffer.toString('base64');\n\nreturn {\n  json: {\n    company_name: item.company_name || 'Company',\n    job_title: item.job_title || 'Position',\n    email: item.email,\n    customized_resume: resumeText,\n    key_changes: item.key_changes || 'Resume customized for this position'\n  },\n  binary: {\n    resume: {\n      data: b64,\n      mimeType: 'text/plain',\n      fileName: fileName,\n      fileExtension: 'txt'\n    }\n  }\n};"
+      },
+      "id": "da556919-7596-4373-b64d-166ff6a99b03",
+      "name": "Create Resume File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Generate a professional job application email.\n\n**APPLICANT DETAILS:**\nName: Aamish Maqbool\nEmail: [Professional Email]\n\n**JOB APPLICATION:**\nCompany: {{ $json.company_name }}\nPosition: {{ $json.job_title }}\n\n**KEY QUALIFICATIONS (from customized resume):**\n{{ $json.key_changes }}\n\n**YOUR TASK:**\nWrite a concise, professional job application email that:\n- Is personalized for the company and role\n- Highlights 2-3 key qualifications\n- Shows enthusiasm and professionalism\n- Is under 150 words\n- Mentions the attached resume\n\n**OUTPUT FORMAT (JSON ONLY):**\n{\n  \"subject\": \"Application for {{ $json.job_title }} Position - Aamish Maqbool\",\n  \"body\": \"Dear Hiring Manager,\\n\\nI am writing to express my strong interest in the {{ $json.job_title }} position at {{ $json.company_name }}.\\n\\n[Write 2-3 sentences highlighting why the candidate is an excellent fit, referencing the key qualifications]\\n\\nI have attached my tailored resume for your review. I would welcome the opportunity to discuss how my skills and experience align with your team's needs.\\n\\nThank you for considering my application. I look forward to the possibility of contributing to {{ $json.company_name }}.\\n\\nBest regards,\\nAamish Maqbool\"\n}\n\nCRITICAL: Return ONLY the JSON object. No markdown code blocks (no ```json). No explanations. Just the JSON object itself.",
+        "options": {
+          "systemMessage": "You are a professional job application email writer. You MUST respond with ONLY valid JSON and absolutely nothing else. No explanations, no markdown code blocks, no extra text. Just pure JSON with \"subject\" and \"body\" fields. Use \\n for line breaks inside the body string."
+        }
+      },
+      "id": "0a851303-2d08-4f7a-8471-bd0e3e2ac381",
+      "name": "Generate Application Email",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        1584,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the email JSON from AI output\nlet raw = $input.item.json.output || $input.item.json.text || '';\n\n// Log the raw output for debugging\nconsole.log('Raw AI output (first 200 chars):', raw.substring(0, 200));\n\n// Try to extract JSON from the response if it's wrapped in text or markdown\nconst jsonMatch = raw.match(/\\{[\\s\\S]*\\}/);\nif (jsonMatch) {\n  raw = jsonMatch[0];\n} else {\n  throw new Error('❌ No JSON object found in AI response. AI returned plain text instead of JSON.');\n}\n\n// Clean the JSON string - remove markdown code blocks\nlet cleaned = raw\n  .replace(/```json/g, '')\n  .replace(/```/g, '')\n  .trim();\n\nlet parsed;\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  // Log what we tried to parse\n  console.error('Failed to parse JSON. Content:', cleaned.substring(0, 500));\n  throw new Error('❌ Invalid JSON from AI. Error: ' + e.message);\n}\n\n// Validate required fields exist\nif (!parsed.subject || !parsed.body) {\n  throw new Error('❌ AI email output missing required fields (subject or body)');\n}\n\n// Get data from the Create Resume File node\nconst resumeNode = $node[\"Create Resume File\"];\n\nif (!resumeNode || !resumeNode.json) {\n  throw new Error(\"❌ Create Resume File node data not found\");\n}\n\nconst receiver = resumeNode.json.email;\n\nif (!receiver) {\n  throw new Error(\"❌ Receiver email is missing from Create Resume File node\");\n}\n\n// ✅ Ensure binary data exists\nif (!resumeNode.binary || !resumeNode.binary.resume) {\n  throw new Error(\"❌ Resume binary data is missing from Create Resume File node\");\n}\n\nreturn {\n  json: {\n    receiver_email: receiver,\n    subject: parsed.subject,\n    body: parsed.body,\n    company_name: resumeNode.json.company_name,\n    job_title: resumeNode.json.job_title\n  },\n  binary: {\n    resume: {\n      data: resumeNode.binary.resume.data,\n      mimeType: resumeNode.binary.resume.mimeType || 'text/plain',\n      fileName: resumeNode.binary.resume.fileName,\n      fileExtension: resumeNode.binary.resume.fileExtension || 'txt'\n    }\n  }\n};"
+      },
+      "id": "b4d14dbc-0089-4f31-874c-c0662021f377",
+      "name": "Parse Email Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.receiver_email }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "=resume"
+              }
+            ]
+          }
+        }
+      },
+      "id": "a96fb541-ecb3-449a-852d-7f825a9f415a",
+      "name": "Send Application Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2192,
+        192
+      ],
+      "webhookId": "d4fb84fc-459e-41b2-bb40-34d50ade6f1b",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "W9XCh73S4HV0Ku6V",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 65
+      },
+      "id": "ebb6d9f6-75fd-450c-910b-06e136279922",
+      "name": "Wait (Rate Limit)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2560,
+        176
+      ],
+      "webhookId": "16ede5e7-975d-43d5-9ac4-b2771b88b235"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log successful application\nconst emailData = $input.item.json;\n\nconsole.log('✅ Application sent:', {\n  company: emailData.company_name,\n  position: emailData.job_title,\n  email: emailData.receiver_email,\n  timestamp: new Date().toISOString()\n});\n\nreturn {\n  json: {\n    status: 'success',\n    company: emailData.company_name,\n    position: emailData.job_title,\n    email: emailData.receiver_email,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "id": "78cf363a-284b-474d-8677-34503fb5b38a",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2816,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "18w6V6pg2Z8wkTo__Y0elbMMO6U4kikmx",
+          "mode": "list",
+          "cachedResultName": "resume.pdf",
+          "cachedResultUrl": "https://drive.google.com/file/d/18w6V6pg2Z8wkTo__Y0elbMMO6U4kikmx/view?usp=drivesdk"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -768,
+        480
+      ],
+      "id": "a007782d-6440-4919-a316-6403805a28d0",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "95vNpAFf3GACfw26",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "1uXNKzfhPLUN8lYKnzrBLszrx-rSvS20S",
+          "mode": "list",
+          "cachedResultName": "company_jobs.xlsx",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1uXNKzfhPLUN8lYKnzrBLszrx-rSvS20S/edit?usp=drivesdk&ouid=100790167351151668303&rtpof=true&sd=true"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -1264,
+        48
+      ],
+      "id": "e3d34b0b-80cb-4d96-9b8c-09fb1b8a9262",
+      "name": "Download file1",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "95vNpAFf3GACfw26",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const baseResume = $node[\"Extract Resume Text\"].json.text;\nconst jobData = $node[\"Combine Resume with Job Data\"].json;\n\nconst {\n  summary,\n  skills,\n  experience_bullets\n} = $json;\n\n// Create a properly formatted customized resume\nconst finalResume = `\n============================\nAAMISH MAQBOOL - PROFESSIONAL RESUME\n============================\n\nTAILORED PROFESSIONAL SUMMARY\n============================\n${summary}\n\n============================\nOPTIMIZED SKILLS\n============================\n${skills}\n\n============================\nRELEVANT EXPERIENCE HIGHLIGHTS\n============================\n${experience_bullets.map((bullet, index) => `${index + 1}. ${bullet}`).join('\\n\\n')}\n\n============================\nFULL RESUME\n============================\n${baseResume}\n`.trim();\n\n// Create summary of key changes for email generation\nconst keyChanges = `\n- Customized professional summary emphasizing ${jobData.job_title} requirements\n- Highlighted relevant skills: ${skills.split(',').slice(0, 5).join(', ')}\n- Added ${experience_bullets.length} tailored experience highlights\n`;\n\nreturn {\n  json: {\n    company_name: jobData.company_name,\n    email: jobData.email,\n    job_title: jobData.job_title,\n    row_index: jobData.row_index,\n    customized_resume: finalResume,\n    key_changes: keyChanges.trim()\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        208
+      ],
+      "id": "ce510720-fdca-4cb5-9ec4-f7de55be4b11",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {
+    "Customize Resume with AI": [
+      {
+        "json": {
+          "output": "{\n  \"summary\": \"Highly skilled Software Engineer with 5 years of experience specializing in designing and deploying scalable backend services using Python and cloud platforms. Proven ability to optimize database performance, develop robust RESTful APIs, and drive feature development in Agile environments. Adept at collaborating with cross-functional teams to deliver high-impact solutions.\",\n  \"skills\": \"Python, Django, PostgreSQL, REST APIs, Microservices, AWS, Docker, Git, Agile, CI/CD, Scalability, Performance Optimization, System Design, Data Modeling, Unit Testing, Integration Testing\",\n  \"experience_bullets\": [\n    \"Designed and developed scalable backend services using Python/Django, contributing to a microservices architecture that supported high-traffic web applications.\",\n    \"Optimized PostgreSQL database queries and managed schemas, resulting in a 20% improvement in data retrieval efficiency and system performance.\",\n    \"Implemented robust RESTful APIs and integrated with AWS cloud services, ensuring seamless deployment and operation of applications via Docker and CI/CD pipelines.\",\n    \"Collaborated effectively with product managers and frontend teams in an Agile environment to define, design, and deliver critical features, enhancing user engagement by 15%.\"\n  ]\n}"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ],
+    "Generate Application Email": [
+      {
+        "json": {
+          "output": "```json\n{\n  \"subject\": \"Application for Machine Learning Engineer Position\",\n  \"body\": \"Dear Hiring Manager,\\n\\nI am writing to express my strong interest in the Machine Learning Engineer position at Google. My expertise in designing and deploying end-to-end AI pipelines, particularly with Retrieval-Augmented Generation (RAG) using transformer-based embeddings and FAISS indexing"
+        },
+        "pairedItem": {
+          "item": 0
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Download file1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Excel Data": {
+      "main": [
+        [
+          {
+            "node": "Clean Job Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Job Data": {
+      "main": [
+        [
+          {
+            "node": "Validate Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Data": {
+      "main": [
+        [
+          {
+            "node": "Merge Job Data with Resume",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Job Data with Resume": {
+      "main": [
+        [
+          {
+            "node": "Process Each Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Each Application": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Combine Resume with Job Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Resume Text": {
+      "main": [
+        [
+          {
+            "node": "Merge Job Data with Resume",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Resume with Job Data": {
+      "main": [
+        [
+          {
+            "node": "Customize Resume with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customize Resume with AI": {
+      "main": [
+        [
+          {
+            "node": "Parse Resume Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Customize Resume with AI",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Generate Application Email",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Resume Output": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Resume File": {
+      "main": [
+        [
+          {
+            "node": "Generate Application Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Application Email": {
+      "main": [
+        [
+          {
+            "node": "Parse Email Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Email Output": {
+      "main": [
+        [
+          {
+            "node": "Send Application Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Application Email": {
+      "main": [
+        [
+          {
+            "node": "Wait (Rate Limit)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait (Rate Limit)": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Success": {
+      "main": [
+        [
+          {
+            "node": "Process Each Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Extract Resume Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file1": {
+      "main": [
+        [
+          {
+            "node": "Extract Excel Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Create Resume File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "057d8aa4-be86-41ee-a803-36155d8a8236",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "11ca00e7a9ce7b7b9df3831707c209d905d4d01fa1724953f654dd256ebab2e5"
+  },
+  "id": "aBOwXYORKdrIza1v",
+  "tags": []
+}
